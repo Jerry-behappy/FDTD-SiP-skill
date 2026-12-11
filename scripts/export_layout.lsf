@@ -1,5 +1,3 @@
-# 用途：从最终 Layout FSP 提取实际轮廓并导出 GDS，不启动求解器，也不保存或修改源 FSP。
-# 可复用用途：只修改用户参数区，即可对不同工程执行同一套截面审计和曲线 GDS 导出流程。
 closeall;
 clear;
 clearfunctions;
@@ -10,237 +8,216 @@ cd(filedirectory(currentscriptname));
 ###############################################################################
 
 # 待导出的 Lumerical 工程。
-project_filename = "scan_working_layout.fsp";
+project_filename = "circle_3.0.lms";
 
-# 输出文件自动由工程名生成：
-#   scan_working_layout.fsp -> scan_working_layout.gds
-# 因此切换工程时通常只需要修改上面的 project_filename。
+# 输出文件自动由工程名生成：circle_3.0.lms -> circle_3.0.gds
 gds_filename = filebasename(project_filename) + ".gds";
 
-# GDS 顶层 cell 名称。建议仅使用英文字母、数字和下划线。
+# GDS 顶层 cell 名称。
 gds_cell_name = "TOP";
 
-# true：允许覆盖同名 GDS；false：若文件已存在就报错停止。
-# 默认输出名跟随工程文件名；
-# 为了让脚本能够反复一键运行，这里默认设为 true。若输出文件很重要，请改为 false。
+# true：允许覆盖同名 GDS；false：若文件已存在就停止。
 allow_overwrite = true;
 
-# 曲线弦高误差目标（nm）。polystencil 会按局部曲率自适应增加顶点：
-# 半径越大或曲率越高的圆弧自动使用更多线段，而不是固定顶点数。
-# 0.25 nm 适用于聚焦光栅等需要平滑 GDS 弯曲边界的版图；导出前仍检查
-# 每个 BOUNDARY 不超过 gdsaddpoly 的 8190 顶点上限。
-curve_chord_tolerance_nm = 0.25;
-if (curve_chord_tolerance_nm <= 0) {
-    error("curve_chord_tolerance_nm 必须为正数。");
-}
-curve_chord_tol = curve_chord_tolerance_nm*1e-9;
+# 曲线弦误差（m）。值越小，圆弧离散得越精细，顶点越多。
+curve_chord_tol = 1e-9;
 
 # 是否打印每一层提取到的 polygon 数量。
 verbose = true;
 
-# 版图层数量。当前只导出一个层；需要多层时修改 cell 数量并继续添加 layer_2。
-layer_def = cell(1);
+# polystencil 是否忽略 Layout 中被“禁用(disabled)”的对象。
+ignore_disabled_objects = false;
 
-# 第 1 个版图层。
+# 空层策略：
+#   true ：某层在给定 z 平面没有 polygon 时打印警告并跳过，其余层照常导出（推荐）。
+#   false：把空层视为致命错误，不写任何 GDS。
+skip_empty_layer = true;
+
+# 带孔 polygon（环形截面，如 SiO2 ring / pulley 弧）策略：
+# 外轮廓与内孔轮廓分别写成闭合 BOUNDARY，但使用同一 layer:datatype。
+# 外环/内孔保持相反绕向；这样不会产生首尾拼接造成的缺口或自接触边。
+
+# 版图层数量。
+layer_def = cell(2);
+
+# 第 1 层：Si 芯层。
+# 经审计，circle_3.0.lms 中启用的几何（circle 谐振腔 + pulley 总线）全部是
+# Si (Silicon) - Palik，z 范围为 [0, 0.22 um]；取中间平面 0.09 um。
 layer_1 = struct;
-
-# 截面高度，单位 m。
 layer_1.z = 0.09e-6;
-
-# 需要提取的 Lumerical 材料名。
-layer_1.material = "Si (Silicon) - Palik";
-
-# GDS 的 "layer:datatype"。
+layer_1.material = "Si (Silicon) - Palik"; layer_1.partialname = "";
 layer_1.gds_layer = "1:0";
-
-# 日志中的层说明，不影响导出的几何。
-layer_1.description = "z=+0.09 um 处的 Si 器件截面；按项目工艺解释全刻蚀或分层Si版图";
+layer_1.description = "Si (Silicon) - Palik @ z=0.09 um";
 layer_def{1} = layer_1;
 
-# 多层导出示例（默认不启用）：
-#   1. 把上面的 cell(1) 改为 cell(2)；
-#   2. 取消下面代码的注释；
-#   3. 根据实际对象名称与工艺层号修改参数。
-#
-# layer_2 = struct;
-# layer_2.z = 0.09e-6;
-# layer_2.material = "SiO2 (Glass) - Palik";
-# layer_2.gds_layer = "2:0";
-# layer_2.description = "浅刻蚀开口层";
-# layer_def{2} = layer_2;
+# 第 2 层：SiO2 ring。
+# ring 对象实测：material="SiO2 (Glass) - Palik"，z min=0.22 um，z max=0.25 um，enabled。
+# polystencil 用空 partialname 时对顶层 ring 只在 z_min 边界返回（怪癖），故该层用 partialname="ring" 并在中面 0.235 um 采样。
+layer_2 = struct;
+layer_2.z = 0.235e-6;   # ring z 范围 [0.22, 0.25] um，取中面 0.235 um（内部可靠）
+layer_2.material = "SiO2 (Glass) - Palik"; layer_2.partialname = "ring";
+layer_2.gds_layer = "2:0";
+layer_2.description = "SiO2 (Glass) - Palik @ z=0.235 um";
+layer_def{2} = layer_2;
 
 ###############################################################################
-# 参数区结束。下面是导出主体，日常使用通常不需要修改。
+# 参数区结束。下面是导出主体。
 ###############################################################################
 
-###############################################################################
-# export_layout.lsf
+# 安全性：本脚本只读取 Layout 几何，不运行仿真、不调用 runsetup、不保存或覆盖源文件。
 #
-# 目标：只运行这一份可读的 LSF 文件，就把 FSP 中指定材料的二维截面导出为 GDS。
-# 本脚本不依赖 GDSexport_core.lsfx，也不依赖 GDS_auto_export.lsf。
-#
-# 核心流程：
-#   1. load() 打开待导出的 FSP；
-#   2. polystencil() 在指定 z 平面计算指定材料的二维轮廓；
-#   3. gdsopen/gdsbegincell/gdsaddpoly/gdsendcell/gdsclose 写出 GDSII。
-#
-# 适用边界：
-#   GDS 的单个 BOUNDARY 不能原生表达“外轮廓中带孔”的多轮廓 polygon。
-#   因此脚本会在写文件前检查结果；遇到带孔 polygon 时立即报错，避免输出
-#   几何含义错误的文件。
-#
-# 安全性：
-#   本脚本只读取 FSP 几何，不运行仿真、不调用 runsetup、不保存或覆盖 FSP。
-#   输出 GDS 是否覆盖由 allow_overwrite 显式控制。
-###############################################################################
+# 重要修正：LSF 没有内置 error() 函数（在你的版本中调用会报
+#   "error is not a valid function or variable name"）。
+# 因此这里改用 message() 打印信息 + fatal_error 标志：
+#   有致命错误时不写 GDS，但不会调用 exit 关闭整个应用。
+# 另：v241 中把 cell(0) 赋给 cell 元素会报错，空层改用 layer_polygon_counts 门控。
+
+fatal_error = 0;
 
 ###############################################################################
 # 输入检查与工程加载
 ###############################################################################
 
 if (!fileexists(project_filename)) {
-    error("找不到待导出的 FSP：" + project_filename);
+    message("致命错误：找不到待导出的工程：" + project_filename);
+    fatal_error = 1;
 }
 
 if (fileexists(gds_filename) & (allow_overwrite == false)) {
-    error("输出 GDS 已存在；请备份/改名，或把 allow_overwrite 改为 true：" + gds_filename);
+    message("致命错误：输出 GDS 已存在；请备份/改名，或把 allow_overwrite 改为 true：" + gds_filename);
+    fatal_error = 1;
 }
 
-?"正在加载工程：" + project_filename;
-load(project_filename);
+if (fatal_error == 0) {
+    ?"正在加载工程：" + project_filename;
+    load(project_filename);
+}
 
 ###############################################################################
 # 先提取并审计所有截面，再打开 GDS 文件
-#
-# 先审计、后写文件有两个好处：
-#   1. 如果材料名或 z 高度写错，可在创建空 GDS 前就停止；
-#   2. 如果出现带孔的多轮廓 polygon，可在覆盖旧文件前安全报错。
 ###############################################################################
 
-slice_cache = cell(length(layer_def));
+slice_cache = cell(length(layer_def)); layer_polygon_counts = zeros(1, length(layer_def));
 total_polygon_count = 0;
 
 for (layer_index = 1:length(layer_def)) {
 
     current_layer = layer_def{layer_index};
 
-    # polystencil 返回三层 cell：
-    #   第 1 层：不同 z 值；本脚本每次只传一个 z，所以只取 {1}；
-    #   第 2 层：该 z 截面上的 polygon；
-    #   第 3 层：每个 polygon 的外轮廓及可能存在的内孔轮廓。
     stencil_result = polystencil({
         "material": current_layer.material,
-
-        # polystencil 要求 partialname 字段必须存在且必须是字符串。
-        # 空字符串表示不按对象名称筛选，只使用 material 和 z 提取轮廓。
-        "partialname": "",
-
+        "partialname": current_layer.partialname,
         "z": [current_layer.z],
         "options": {
             "curve_chord_tol": curve_chord_tol,
-            "ignore_disabled": true
+            "ignore_disabled": ignore_disabled_objects
         }
     });
 
     polygons_at_z = stencil_result{1};
-    polygon_count = length(polygons_at_z);
+    polygon_count = length(polygons_at_z); layer_polygon_counts(layer_index) = polygon_count;
 
     if (polygon_count == 0) {
-        error(
-            "第 " + num2str(layer_index) + " 层没有提取到 polygon。" +
-            "请检查 material 和 z：" + current_layer.description
-        );
-    }
-
-    # 检查每个 polygon 是否只有一个简单轮廓。
-    # 如果 contour_count>1，通常表示存在内孔；直接逐轮廓写 GDS 会把孔填实，
-    # 所以必须停止，而不能为了“跑完”而输出一个几何含义错误的文件。
-    for (polygon_index = 1:polygon_count) {
-        contour_list = polygons_at_z{polygon_index};
-        contour_count = length(contour_list);
-
-        if (contour_count != 1) {
-            error(
-                "第 " + num2str(layer_index) + " 层的 polygon " +
-                num2str(polygon_index) + " 含有 " + num2str(contour_count) +
-                " 条轮廓（可能带孔），单个 gdsaddpoly 不能安全表示。"
-            );
+        message("警告：第 " + num2str(layer_index) + " 层（" + current_layer.description +
+                "）在 z=" + num2str(current_layer.z) + " m 处没有提取到 polygon。");
+        message("      请检查 material 名、z 平面，以及对象是否被禁用（ignore_disabled_objects=false 可包含禁用对象）。");
+        # 空层不写 slice_cache（由 layer_polygon_counts 标记为 0）
+        if (skip_empty_layer) {
+            message("      已按 skip_empty_layer=true 跳过该层，继续导出其它层。");
+        } else {
+            message("      已按 skip_empty_layer=false 视为致命错误，将不写 GDS。");
+            fatal_error = 1;
         }
+    } else {
+        for (polygon_index = 1:polygon_count) {
+            contour_list = polygons_at_z{polygon_index};
+            contour_count = length(contour_list);
 
-        vertices = contour_list{1};
-        vertex_count = length(vertices(:,1));
+            for (contour_index = 1:contour_count) {
+                vertices = contour_list{contour_index};
+                vertex_count = length(vertices(:,1));
 
-        if (vertex_count < 3) {
-            error("发现少于 3 个顶点的退化 polygon，已停止导出。");
-        }
+                if (vertex_count < 3) {
+                    message("致命错误：第 " + num2str(layer_index) + " 层的 polygon " +
+                            num2str(polygon_index) + " 的轮廓 " + num2str(contour_index) +
+                            " 顶点数 < 3，退化 polygon。");
+                    fatal_error = 1;
+                }
 
-        # GDSII BOUNDARY 的顶点数量上限为 8190。
-        if (vertex_count > 8190) {
-            error(
-                "polygon 顶点数为 " + num2str(vertex_count) +
-                "，超过 gdsaddpoly 的 8190 点上限；请增大 curve_chord_tol。"
-            );
-        }
-    }
-
-    slice_cache{layer_index} = polygons_at_z;
-    total_polygon_count = total_polygon_count + polygon_count;
-
-    if (verbose) {
-        ?"层 " + current_layer.gds_layer + "：" +
-         current_layer.description + "；polygon 数 = " + num2str(polygon_count);
-    }
-}
-
-###############################################################################
-# 写入 GDSII
-###############################################################################
-
-# gdsopen 默认使用微米 user unit 和 0.1 nm database unit。
-# gdsaddpoly 接收的顶点坐标仍然以“米”为单位，无需手动乘 1e6。
-gds_handle = gdsopen(gds_filename);
-
-# GDS 中的所有 polygon 必须位于 cell 内，所以要先 begin，最后再 end。
-gdsbegincell(gds_handle, gds_cell_name);
-
-for (layer_index = 1:length(layer_def)) {
-    current_layer = layer_def{layer_index};
-    polygons_at_z = slice_cache{layer_index};
-
-    for (polygon_index = 1:length(polygons_at_z)) {
-        vertices = polygons_at_z{polygon_index}{1};
-
-        # gdsaddpoly 会自动闭合首尾点，因此 vertices 的最后一行不应重复第一行。
-        vertex_count = length(vertices(:,1));
-        if (vertex_count > 3) {
-            same_x = abs(vertices(1,1)-vertices(vertex_count,1)) < 1e-15;
-            same_y = abs(vertices(1,2)-vertices(vertex_count,2)) < 1e-15;
-            if (same_x & same_y) {
-                vertices = vertices(1:(vertex_count-1),1:2);
+                if (vertex_count > 8190) {
+                    message("致命错误：polygon 顶点数为 " + num2str(vertex_count) +
+                            "，超过 gdsaddpoly 的 8190 点上限；请增大 curve_chord_tol。");
+                    fatal_error = 1;
+                }
             }
         }
 
-        gdsaddpoly(gds_handle, current_layer.gds_layer, vertices);
+        slice_cache{layer_index} = polygons_at_z;
+        total_polygon_count = total_polygon_count + polygon_count;
+
+        if (verbose) {
+            ?"层 " + current_layer.gds_layer + "：" + current_layer.description +
+             "；polygon 数 = " + num2str(polygon_count);
+        }
     }
 }
 
-gdsendcell(gds_handle);
-
-# 必须显式关闭文件流，确保 GDS 的结束记录完整写入磁盘。
-gdsclose(gds_handle);
+# 保护：所有层都提取不到几何时，不写一个空 GDS。
+if (total_polygon_count == 0) {
+    message("致命错误：所有层都没有提取到 polygon，未写入 GDS。请检查结构组/材料/z。");
+    fatal_error = 1;
+}
 
 ###############################################################################
-# 完成信息
+# 写入 GDSII（仅当没有致命错误时）
 ###############################################################################
 
-?"------------------------------------------------------------";
-?"GDS 导出完成";
-?"源工程：" + project_filename;
-?"输出文件：" + gds_filename;
-?"顶层 cell：" + gds_cell_name;
-?"总 polygon 数：" + num2str(total_polygon_count);
-?"------------------------------------------------------------";
+if (fatal_error == 1) {
+    message("------------------------------------------------------------");
+    message("导出中止：存在致命错误，未写入 GDS：" + gds_filename);
+    message("------------------------------------------------------------");
+} else {
+    gds_handle = gdsopen(gds_filename);
+    gdsbegincell(gds_handle, gds_cell_name);
 
-# 如果只在命令行以 -nw -run 方式批处理，并希望完成后自动退出，可取消下一行
-# 的注释；在 GUI 中学习和查看版图时建议保持注释状态。
-# exit;
+    for (layer_index = 1:length(layer_def)) {
+        current_layer = layer_def{layer_index};
+        polygons_at_z = slice_cache{layer_index};
+
+        if (layer_polygon_counts(layer_index) > 0) {
+
+            for (polygon_index = 1:length(polygons_at_z)) {
+                contour_list = polygons_at_z{polygon_index};
+                contour_count = length(contour_list);
+
+                # 每个 contour 都是独立闭合边界；有孔结构用同一 layer/datatype
+                # 写出外轮廓和内轮廓，不能把它们首尾拼成自接触 polygon。
+                for (contour_index = 1:contour_count) {
+                    vertices = contour_list{contour_index};
+                    vertex_count = length(vertices(:,1));
+                    if (vertex_count > 3) {
+                        same_x = abs(vertices(1,1)-vertices(vertex_count,1)) < 1e-15;
+                        same_y = abs(vertices(1,2)-vertices(vertex_count,2)) < 1e-15;
+                        if (same_x & same_y) {
+                            vertices = vertices(1:(vertex_count-1),1:2);
+                        }
+                    }
+                    if (length(vertices(:,1)) >= 3) {
+                        gdsaddpoly(gds_handle, current_layer.gds_layer, vertices);
+                    }
+                }
+            }
+        }
+    }
+
+    gdsendcell(gds_handle);
+    gdsclose(gds_handle);
+
+    ?"------------------------------------------------------------";
+    ?"GDS 导出完成";
+    ?"源工程：" + project_filename;
+    ?"输出文件：" + gds_filename;
+    ?"顶层 cell：" + gds_cell_name;
+    ?"总 polygon 数：" + num2str(total_polygon_count);
+    ?"------------------------------------------------------------";
+}

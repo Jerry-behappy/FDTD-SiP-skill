@@ -2,12 +2,22 @@
 
 在 Codex 中通过 PyLumerical MCP 控制 Ansys Lumerical，完成硅光器件建模、参数扫描、优化和结果检查。支持 FDTD、MODE/FDE、EME 和 varFDTD。
 
+## 已仿真器件
+
+| 器件 | 已完成的仿真 |
+| --- | --- |
+| SOI 1×2、2×2 MMI 分束器与合束器 | 用 3D FDTD 提取端口复数 S 参数，比较正向分光与反向合束。对 2×2 MMI，还比较了改变两路输入相对相位后，光功率从哪个端口输出。 |
+| SiN 1×4、SOI 1×8 MMI 分束器 | 用 varFDTD 扫描 1×4 MMI 长度，并对 1×8 MMI 做粒子群优化，评估各输出端口的 TE₀ 功率、总插损和分光均匀性。 |
+| 带 DBR 反射器的 SiN 聚焦光栅耦合器 | 用 2D FDTD 比较有无 DBR 的结构，再将取整后的扇形单器件 GDS 导回 3D FDTD，提取耦合效率谱和带宽。 |
+| 三次 Bézier 弯曲波导 | 扫描弯曲尺寸和控制点参数，比较 1500–1600 nm 内的单弯 TE₀ 插损与高阶模激发，并考察上包层色散对光谱的影响。 |
+| SOI 周期刻槽偏振转换器 | 用 MODE EME 在 1550 nm 比较浅刻与全刻方案，扫描全刻槽的周期和槽数，同时检查 TE₀/TM₀ 输出占比和两模总损耗。所扫全刻方案均未同时满足均分与低损耗目标。 |
+
 ## 快速开始
 
 在装有 Ansys Lumerical 2025 R1 和 Python 3.11+ 的 Windows 电脑上，将本仓库克隆到 Codex 的技能目录，并在 Codex Desktop 中配置 PyLumerical MCP。
 
 ```powershell
-git clone https://github.com/Jerry-behappy/FDTD-SiP-skill.git "$env:USERPROFILE\.codex\skills\fdtd-sip-simulation"
+git clone https://github.com/Jerry-behappy/FDTD-SiliconPhotonics-Simulation.git "$env:USERPROFILE\.codex\skills\fdtd-sip-simulation"
 ```
 
 在 Codex 中输入任务，例如：

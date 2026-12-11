@@ -22,6 +22,7 @@ description: General Ansys Lumerical 2025 R1 workflow for SOI silicon-photonic d
 - MMI等分器的镜像taper参数化、MODE varFDTD半域验证、原生粒子群FOM和外机结果回收，见 [references/mmi-optimization.md](references/mmi-optimization.md)。
 - 光栅耦合器GDS复现、周期定义、Gaussian对光、原生Optimization、3D GPU宽带和GDS交付：完整读取 [references/grating-coupler-optimization.md](references/grating-coupler-optimization.md)。
 - 参数化欧拉/一般变曲率弯曲、FDE/varFDTD/EME/FDTD分工、曲率离散、S矩阵和弯曲优化：完整读取 [references/eme-euler-bend.md](references/eme-euler-bend.md)。欧拉专用参数和流程只维护在该文件，主skill不复制。
+- 三次 Bézier 型 S 弯的中心线/GDS拟合、解析曲率与 Rmin 反解、仅改横向跨度的结构组联动、FDTD端口语义、宽谱整理和GDS复核：完整读取 [references/cubic-bezier-s-bend.md](references/cubic-bezier-s-bend.md)。它不是 Euler 弯的替代参数化，拟合结论须保留“几何推断”边界。
 - 偏振器件（PBS/PSR、起偏器、偏振旋转器和模式转换器）的参数语义隔离、structure group与仿真对象联动、PML直波导、TE/TM测量、原生Optimization/Parameter Sweep、结果交接和快速审计：完整读取 [references/polarization-device-simulation.md](references/polarization-device-simulation.md)。
 - 从最终Layout FSP导出曲线GDS：完整读取并复用 [scripts/export_layout.lsf](scripts/export_layout.lsf)，只改顶部参数区，不重写主体。
 
@@ -33,6 +34,9 @@ description: General Ansys Lumerical 2025 R1 workflow for SOI silicon-photonic d
 - 配置原生Parameter Sweep或Optimization：复用 [scripts/configure_native_sweep_via_mcp.py](scripts/configure_native_sweep_via_mcp.py)。直接使用Lumerical原生parameter/result struct字段，先枚举再按显式`replace_existing`替换，并回读设置；脚本永不调用`runsweep()`/`emesweep()`。
 - GDSII版图只读审计：复用 [scripts/audit_gds_geometry.py](scripts/audit_gds_geometry.py)。标准库解析cell、layer/datatype、BOUNDARY/BOX/PATH/TEXT、SREF、bbox、DBU和SHA-256；AREF等未展开内容必须保留warning，不能宣称几何完整。
 - 从已审计的工艺层映射生成GDS重建LSF：复用 [scripts/generate_gds_import_lsf.py](scripts/generate_gds_import_lsf.py)。输入明确的GDS、cell、layer/datatype、material和可选Z范围，输出只做`gdsimport()`的Layout脚本；不猜材料/层叠，也不执行Lumerical。
+- 三次 Bézier S 弯几何审计和目标 Rmin 反解：复用 [scripts/analyze_cubic_bezier_sbend.py](scripts/analyze_cubic_bezier_sbend.py)。输入显式控制柄比例、跨度、偏移、宽度和量化网格，输出以弧长为横轴的中心线/曲率/半径 CSV、边界离散审计，以及只改横向跨度时的未舍入和舍入后 Rmin；不从任意GDS猜原始设计，也不调用求解器。
+- 三次 Bézier S 弯 Structure Group LSF 生成可复用 [scripts/generate_cubic_bezier_sbend_lsf.py](scripts/generate_cubic_bezier_sbend_lsf.py)。它输出真实硅芯与两端access波导的无solver LSF及属性清单。顶层controller在工作副本执行 `runsetup()` 后联动端口、monitor、FDTD/PML、包层和mesh并回读坐标。
+- 宽谱 S 弯数据合并：复用 [scripts/summarize_sbend_spectra.py](scripts/summarize_sbend_spectra.py)。它读取同一原始波长网格的逐点线性功率CSV，输出线性、负dB、正插损、中心/最差点摘要和输入SHA-256；零值保持无穷值，负功率标无效，且不把原始port `T` 自动命名为 `S21` 或 `S11`。
 - 生成文件树SHA-256清单：复用 [scripts/build_sha256_manifest.py](scripts/build_sha256_manifest.py)。默认拒绝root外输入；确需审计外部源文件时显式使用 `--allow-outside-root`，不得借此修改源文件。
 - 审计单个working/best/candidate结果包：复用 [scripts/audit_lumerical_result_bundle.py](scripts/audit_lumerical_result_bundle.py)。它只读检查FSP、同名或内嵌引用H5及可选p0成功日志；正式门禁使用 `--strict`，但结果可读性仍须PyLumerical独立重开 `getresult()` 验证。
 - 清理代目录前原子归档结果包：复用 [scripts/preserve_lumerical_result_bundle.py](scripts/preserve_lumerical_result_bundle.py)。它保持FSP引用的相对sidecar目录结构、复制并校验SHA-256，且拒绝覆盖已有目标；先用 `--dry-run` 核对源与目标。
@@ -105,7 +109,7 @@ PyLumerical MCP只是控制入口，不等于求解器或GPU已经工作。MODE 
 - top cladding从 `si_z_min` 连续延伸到项目定义的上边界，并在横向覆盖器件与求解区余量。它应包围Si并填充全刻蚀槽，不能在Si侧壁、槽底或BOX顶面留下非设计空气缝。
 - top cladding的 `graphical rendering` 中 `alpha` 默认设为 `0.2`；仍需通过材料、mesh order和index截面验证物理结构，不能把透明度当作材料证据。
 - 浅刻蚀使用“连续残余slab + 上层未刻蚀Si”或等价的显式差集；全刻蚀槽贯穿完整Si器件层；多刻蚀深度分别建立各层边界。不得用错误的对象优先级把残余slab意外清空。
-- 光栅耦合器默认把Si substrate纳入FDTD，检查向衬底的辐射与反射；只有用户明确要求理想化无衬底模型时才可省略，并在manifest标注。衬底顶面与BOX底面连续相接、连续穿过底部PML；其有限深度必须用改变深度的中心波长检查确认，不能把“下边界停在BOX内”当作光栅仿真的默认。非光栅器件若无需substrate，才可按项目范围留在BOX内部并记录剩余厚度。
+- 光栅耦合器的2D优化与3D验证默认均让FDTD从BOX/Si substrate界面深入Si衬底 **2 µm**，检查向衬底的辐射与反射。这是用户指定的求解域深度，不是晶圆实体厚度；substrate顶面与BOX底面连续相接，材料连续穿过底部PML，不在2 µm处建立Si/空气背面。深度/PML验证及例外见光栅专章；未经用户确认不自动改浅。只有用户明确要求理想化无衬底模型时才可省略，并在manifest标注。非光栅器件若无需substrate，才可按项目范围留在BOX内部并记录剩余厚度。
 
 ### Subtract、刻蚀与材料替换
 
