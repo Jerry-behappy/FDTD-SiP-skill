@@ -98,6 +98,8 @@ PyLumerical MCP只是控制入口，不等于求解器或GPU已经工作。MODE 
 
 ### SOI基础层叠
 
+- 后续 SOI 仿真的 PECVD SiO₂ 上包层默认采用 [1 µm 样品的原始 n、k 色散表](references/2-1UM-SIO2.txt)。MODE FDE/EME、varFDTD 和 FDTD 使用同一份数据，并将同一步沉积所填充的浅槽、全刻蚀槽设为同一材料。用户明确指定其他上包层材料或要求对照时，按该工况执行。
+- 复用 [材料导入脚本](scripts/soi_top_cladding.py)，依照 [SOI 上包层材料说明](references/soi-top-cladding.md) 核对材料色散、实际对象赋值及 FDTD 时域拟合。1 µm 是提供材料数据的样品厚度。器件上包层的厚度、BOX、硅芯和衬底按各自工艺设定。
 - Si芯层、BOX、top cladding和任务规定的substrate使用用户给定、PDK或输入文件审计得到的工艺值；禁止把某次工程厚度写成通用默认值。
 - 以Si芯层中心 `z_si` 和厚度 `h_si` 定义 `si_z_min=z_si-h_si/2`、`si_z_max=z_si+h_si/2`。BOX连续占据 `[si_z_min-h_box, si_z_min]`；若建substrate，其顶面与BOX底面相接。
 - top cladding从 `si_z_min` 连续延伸到项目定义的上边界，并在横向覆盖器件与求解区余量。它应包围Si并填充全刻蚀槽，不能在Si侧壁、槽底或BOX顶面留下非设计空气缝。
