@@ -1,4 +1,4 @@
-# FDTD-SiP-Simulation
+# FDTD-SiliconPhotonics-Simulation
 
 在 Codex 中通过 PyLumerical MCP 控制 Ansys Lumerical，完成硅光器件建模、参数扫描、优化和结果检查。支持 FDTD、MODE/FDE、EME 和 varFDTD。
 
